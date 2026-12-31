@@ -8,20 +8,41 @@ const tell = () => statusSubs.forEach(f => f(piano));
 /** t: másodperc a performance.now() órán */
 export function key(midi, on, vel = 80, t = performance.now(), screen = false) { on ? held.add(midi) : held.delete(midi); subs.forEach(f => f({ midi, on, vel, t: t / 1000, screen })); }
 
-let acc = null;
+/** Egy csomag bájtjaiból a billentyűk: több üzenet, futó állapotbájt és közbeszúrt órajel is lehet benne. */
+export function parseMidi(data) {
+  const out = [], d = [...data].filter(x => x < 0xf8); let st = 0, i = 0;
+  while (i < d.length) {
+    if (d[i] >= 0x80) st = d[i++];
+    if (st >= 0xf0 || !st) { while (i < d.length && d[i] < 0x80) i++; continue; }
+    const c = st & 0xf0, n = c === 0xc0 || c === 0xd0 ? 1 : 2, x = d.slice(i, i + n);
+    if (x.length < n) break;
+    if (x.some(y => y >= 0x80)) { i += Math.max(0, x.findIndex(y => y >= 0x80)); continue; }
+    if (c === 0x90 || c === 0x80) out.push([x[0], c === 0x90 && x[1] > 0, x[1]]);
+    i += n;
+  }
+  return out;
+}
+/** Nem minden böngésző méri a performance.now() óráján az üzenetek idejét; ami nem hihető, helyette a mostani idő kell. */
+export const sane = (ts, at) => ts > 0 && ts <= at + 5 && at - ts < 1000 ? ts : at;
+let acc = null; const last = new Map();
 function ports() {
   const ins = [...acc.inputs.values()].filter(p => p.state !== 'disconnected');
   for (const p of ins) p.onmidimessage = e => {
-    const [s, a, b] = e.data, c = s & 0xf0, t = e.timeStamp || performance.now();
-    if (c === 0x90 && b) key(a, true, b, t); else if (c === 0x80 || c === 0x90) key(a, false, 0, t);
+    const t = sane(e.timeStamp, performance.now());
+    for (const [m, on, v] of parseMidi(e.data)) {
+      if (on) { const l = last.get(m); if (l && l.p !== p && t - l.t < 40) continue; last.set(m, { p, t }); }   // két néven látszó zongora: egy leütés egyszer számít
+      key(m, on, v, t);
+    }
   };
   const was = piano.state; piano.name = ins.map(p => p.name || 'zongora').join(', '); piano.out = [...acc.outputs.values()].find(p => p.state !== 'disconnected') || null;
   piano.state = ins.length ? 'on' : 'wait'; if (was === 'on' && !ins.length) for (const m of [...held]) key(m, false);
   tell();
 }
-export async function connect() {
+export async function connect(fresh = false) {
   if (!navigator.requestMIDIAccess) { piano.state = 'none'; return tell(); }
-  try { acc ??= await navigator.requestMIDIAccess(); acc.onstatechange = ports; ports(); } catch { piano.state = 'denied'; tell(); }
+  try {
+    if (fresh || !acc || piano.state !== 'on') { const a = await navigator.requestMIDIAccess(); if (acc && acc !== a) { acc.onstatechange = null; for (const p of acc.inputs.values()) p.onmidimessage = null; } acc = a; }
+    acc.onstatechange = ports; ports(); } catch { piano.state = 'denied'; tell(); }
 }
 export const canPair = () => !!window.midiweb?.bluetoothMIDIAvailable;
 export const pair = () => window.midiweb.openBluetoothMIDI();
@@ -35,7 +56,7 @@ export function wake() {
   if (!AC || AC.state === 'closed') { AC = new (window.AudioContext || window.webkitAudioContext)(); OUT = AC.createGain(); OUT.gain.value = .8; const c = AC.createDynamicsCompressor(); OUT.connect(c); c.connect(AC.destination); }
   if (AC.state !== 'running') AC.resume(); return AC;
 }
-for (const e of ['pointerup', 'keydown']) addEventListener(e, wake, true);
+if (globalThis.addEventListener) for (const e of ['pointerup', 'keydown']) addEventListener(e, wake, true);
 export const now = () => wake().currentTime;
 /** Az AudioContext egy időpontja a performance.now() órán, másodpercben, amikor a hang ténylegesen megszólal. */
 export const toPerf = t => performance.now() / 1000 + (t - AC.currentTime) + (AC.outputLatency || AC.baseLatency || 0);

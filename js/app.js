@@ -26,7 +26,7 @@ setViaPiano(!!S.piano);
 let V = 'home';
 function show(v) { hush(); stopAll(); V = v; document.querySelectorAll('.view').forEach(e => { e.hidden = e.id !== v; }); if (v === 'home') home(); lock(v === 'play' || v === 'rec'); }
 let WL = null; async function lock(on) { try { if (on) WL ??= await navigator.wakeLock?.request('screen'); else { WL?.release(); WL = null; } } catch {} }
-document.addEventListener('visibilitychange', () => { WL = null; if (document.hidden) { hush(); if (V === 'rec') recReady(); if (V === 'play' && P?.listening) endListen(); } else lock(V === 'play' || V === 'rec'); });
+document.addEventListener('visibilitychange', () => { WL = null; if (document.hidden) { hush(); if (V === 'rec') recReady(); if (V === 'play' && P?.listening) endListen(); } else { lock(V === 'play' || V === 'rec'); if (['on', 'wait'].includes(piano.state)) connect(true); } });
 document.querySelectorAll('.back').forEach(b => { b.onclick = () => V === 'edit' && (E.fresh || E.undo.length) ? ask('Még nem mentetted el. Kilépsz mentés nélkül?', 'Igen, kilépek', () => show('home')) : show('home'); });
 const openD = id => { const d = $(id); if (!d.open) d.showModal(); d.scrollTop = 0; };
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
@@ -43,7 +43,7 @@ function home() {
 }
 $('tabs').onclick = e => { const b = e.target.closest('[data-p]'); if (b) { S.cur = b.dataset.p; save(); home(); } };
 $('songs').onclick = e => { const s = e.target.closest('[data-s]'), k = e.target.closest('[data-e]'); if (k) edit(songOf(k.dataset.e)); else if (s) start(songOf(s.dataset.s)); };
-$('new').onclick = () => { show('rec'); recReady(); };
+$('new').onclick = () => { reach(); show('rec'); recReady(); };
 $('hog').onclick = () => { show('dress'); dress(); };
 
 /* ---------- Zongora állapota ---------- */
@@ -54,10 +54,12 @@ onStatus(p => {
   if (p.state === 'on') x.textContent = `Hallom a zongorát (${p.name}). Üss le egy billentyűt!`;
   else if (p.state === 'none') { x.textContent = 'Ez a böngésző nem tud zongorát olvasni. iPaden és iPhone-on a MIDIWeb alkalmazásban nyisd meg a játékot. Addig a képernyőn is lehet játszani.'; add('Megnyitás a MIDIWebben', null, midiwebLink()); }
   else if (p.state === 'denied') { x.textContent = 'A böngésző nem engedte a zongorát. Töltsd újra az oldalt, és válaszd az engedélyezést.'; add('Újratöltés', () => location.reload()); }
-  else { x.textContent = 'Kapcsold be a zongorát, aztán párosítsd.'; if (p.state === 'off') add('Csatlakozás', connect); if (canPair()) add('Zongora párosítása', pair); }
-  if (V === 'play' && P) keys();
+  else { x.textContent = 'Kapcsold be a zongorát, aztán párosítsd.'; if (p.state === 'off') add('Csatlakozás', () => connect()); if (canPair()) add('Zongora párosítása', pair); }
+  document.querySelectorAll('.pconn').forEach(e => { e.hidden = p.state === 'on' || p.state === 'none'; e.textContent = 'Zongora csatlakoztatása'; });
+  if (V === 'play' && P?.part) keys();
 });
-$('pst').onclick = () => { if (piano.state === 'off' || piano.state === 'wait') connect(); openD('dPiano'); };
+const reach = () => { if (piano.state !== 'on') connect(); };
+for (const b of [$('pst'), ...document.querySelectorAll('.pconn')]) b.onclick = () => { reach(); openD('dPiano'); };
 onKey(e => { if (e.on && $('dPiano').open && piano.state === 'on') $('ptxt').textContent = `Ezt hallottam: ${nameOf(e.midi)}. Minden rendben!`; });
 
 /* ---------- Képernyő-billentyűk ---------- */
@@ -93,16 +95,16 @@ $('rfile').onchange = async () => {
 };
 $('rgo').onclick = () => R ? recStop() : recStart();
 function recStart() {
-  wake(); const spb = 60 / RO.bpm, t0 = now() + .35 + RO.beats * spb, r = R = { zero: toPerf(t0), notes: [], open: new Map(), last: null };
+  wake(); const spb = 60 / RO.bpm, t0 = now() + .35 + RO.beats * spb, lag = toPerf(t0) - performance.now() / 1000 - (t0 - now()), r = R = { zero: toPerf(t0), notes: [], open: new Map(), last: null };
   $('ropt').hidden = true; $('rgo').textContent = 'Kész vagyok'; $('rmsg').textContent = 'Figyelj…';
   let i = -RO.beats; const lamps = [...$('beats').children];
-  const step = () => {
-    if (R !== r) return; const t = t0 + i * spb, n = ((i % RO.beats) + RO.beats) % RO.beats, k = i; click(t, n === 0);
-    later(() => { if (R !== r) return; lamps.forEach((l, j) => l.classList.toggle('on', j === n)); if (k < 0) $('rmsg').textContent = `${k + RO.beats + 1}`; else if (k === 0) $('rmsg').textContent = 'Most te játszol!'; }, Math.max(0, (t - now()) * 1000));
+  const ms = () => performance.now() / 1000, step = () => {
+    if (R !== r) return; const t = r.zero + i * spb, n = ((i % RO.beats) + RO.beats) % RO.beats, k = i; click(now() + Math.max(0, t - lag - ms()), n === 0);
+    later(() => { if (R !== r) return; lamps.forEach((l, j) => l.classList.toggle('on', j === n)); if (k < 0) $('rmsg').textContent = `${k + RO.beats + 1}`; else if (k === 0) $('rmsg').textContent = 'Most te játszol!'; }, Math.max(0, (t - ms()) * 1000));
     i++;
     const quiet = r.last !== null && !r.open.size && performance.now() / 1000 - r.last > spb * RO.beats * 2;
     if (quiet || i > 90 * RO.bpm / 60) return recStop();   // két ütem csend vagy másfél perc után magától vége
-    later(step, Math.max(0, (t + spb - now()) * 1000 - 120));
+    later(step, Math.max(0, (t + spb - ms()) * 1000 - 120));
   };
   step();
 }
@@ -165,7 +167,7 @@ function playScore(sc, sh, each) {
 /* ---------- Dalösvény ---------- */
 let P = null; const psh = new Sheet($('psheet'));
 function start(song, test = null) {
-  show('play'); const p = me(), sc = test ? test.sc : arrange(song, setOf(p));
+  reach(); show('play'); const p = me(), sc = test ? test.sc : arrange(song, setOf(p));
   P = { song, sc, test, st: test ? [[0, sc.measures.length]] : stages(sc), i: 0, tries: 0, wrong: 0, listening: false };
   $('ptitle').textContent = test ? `Próbajáték, ${test.n + 1}. kotta` : song.title; stage();
 }
@@ -195,11 +197,14 @@ function keys() {
 }
 function hint(n) { const g = P; if (!g.F || g.F.done) return; g.hint = Math.max(g.hint, n); const s = want().map(x => nameOf(x.midi, g.part.keySignatures[0].fifths)).join(' és '); $('pmsg').textContent = n > 1 ? `${s}: itt van a billentyűzeten.` : `Ez a hang: ${s}`; keys(); }
 onKey(e => {
-  const g = P; if (V !== 'play' || !g?.F || g.F.done || g.listening || !e.on) return;
+  const g = P; if (V !== 'play' || !g || !e.on) return;
+  // aki a süni játéka közben belekezd, az jön
+  if (g.listening) { if (!g.part.notes.some(n => n.startBeat === g.part.notes[0].startBeat && n.midi === e.midi)) { $('pmsg').textContent = 'Most a süni játszik. Ha te jönnél, kezdd el a legelső hanggal!'; return; } endListen(); }
+  if (!g.F || g.F.done) return;
   const before = want();
   for (const f of g.F.onNote({ kind: 'noteOn', midi: e.midi, time: e.t, confidence: 1 })) {
     if (f.type === 'hit') { psh.mark(f.noteId, 'hit'); if (g.hint > 1) keys(); }
-    if (f.type === 'wrong') { g.miss++; if (g.miss === 1) g.bad++; face('ouch'); $('path').classList.remove('oops'); void $('path').offsetWidth; $('path').classList.add('oops'); if (!g.test) { if (g.miss >= 4) hint(2); else if (g.miss >= 2) hint(1); else $('pmsg').textContent = e.midi > before.at(-1).midi ? 'Egy kicsit lejjebb keresd!' : 'Egy kicsit feljebb keresd!'; } later(() => face('ok'), 500); }
+    if (f.type === 'wrong') { g.miss++; if (g.miss === 1) g.bad++; face('ouch'); $('path').classList.remove('oops'); void $('path').offsetWidth; $('path').classList.add('oops'); if (!g.test) { if (g.miss >= 4) hint(2); else if (g.miss >= 2) hint(1); else if (before.some(n => n.midi % 12 === e.midi % 12)) $('pmsg').textContent = `Jó hang, csak egy oktávval ${e.midi > before.at(-1).midi ? 'lejjebb' : 'feljebb'} keresd!`; else $('pmsg').textContent = e.midi > before.at(-1).midi ? 'Egy kicsit lejjebb keresd!' : 'Egy kicsit feljebb keresd!'; } later(() => face('ok'), 500); }
     if (f.type === 'advance') { g.miss = 0; if (g.hint) { g.hint = 0; keys(); $('pmsg').textContent = 'Ez az!'; } move(f.eventIndex); if (!g.F.done) next(); }
     if (f.type === 'done') stageDone();
   }
@@ -272,5 +277,6 @@ $('gear').onclick = () => {
 $('sbody').oninput = e => { const p = S.players.find(q => q.id === e.target.dataset.n); if (p) { p.name = e.target.value.trim() || p.name; save(); } };
 $('sbody').onclick = e => { const b = e.target.closest('[data-o]'); if (!b) return; S.piano = +b.dataset.o; setViaPiano(!!S.piano); save(); b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
 
-home(); if (navigator.requestMIDIAccess) navigator.permissions?.query?.({ name: 'midi' }).then(s => { if (s.state === 'granted') connect(); }).catch(() => {}); else connect();
+// a MIDIWebben és ahol az engedély nem kérdezhető le, rögtön kapcsolódunk; máshol az első játékig várunk az engedélykéréssel
+home(); if (!navigator.requestMIDIAccess || window.midiweb || !navigator.permissions?.query) connect(); else navigator.permissions.query({ name: 'midi' }).then(s => { if (s.state === 'granted') connect(); }, () => connect());
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

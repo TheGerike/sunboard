@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { transcribe } from '../js/transcribe.js';
 import { LEVELS, arrange, stages, slice } from '../js/levels.js';
 import { readScore, toSong } from '../js/import.js';
+import { parseMidi, sane } from '../js/io.js';
 import { SONGS } from '../js/songs.js';
 import { exportMusicXml } from '../vendor/openkeys/export-musicxml.js';
 import { WaitFollower } from '../vendor/openkeys/wait.js';
@@ -70,4 +71,10 @@ test('felütés, 3/8 és ismeretlen fájl', async () => {
   assert.deepEqual(toSong({ title: 'x', bpm: 90, beats: 4, pick: 3, notes: [{ m: 67, b: 0, d: 1, h: 'R' }, { m: 72, b: 1, d: 4, h: 'R' }] }).notes.map(n => n.b), [3, 4]);
   const e = toSong({ title: 'x', bpm: 60, beats: 1.5, notes: [{ m: 67, b: 0, d: .5, h: 'R' }, { m: 72, b: 1.5, d: 1.5, h: 'R' }] }); assert.equal(e.beats, 3); assert.deepEqual(e.notes.map(n => [n.b, n.d]), [[0, 1], [3, 3]]);
   await assert.rejects(readScore('a.pdf', new TextEncoder().encode('%PDF-1.4')), x => /PDF/.test(x.say)); await assert.rejects(readScore('a.txt', new TextEncoder().encode('szia')), x => /nem ismerem/.test(x.say));
+});
+test('zongoraüzenetek: egy csomagban több hang, futó állapot, órajel, idegen időbélyeg', () => {
+  assert.deepEqual(parseMidi([0x90, 60, 70]), [[60, true, 70]]); assert.deepEqual(parseMidi([0xfe]), []);
+  assert.deepEqual(parseMidi([0x90, 60, 70, 64, 71, 0xfe, 0x80, 60, 0, 0x90, 64, 0]), [[60, true, 70], [64, true, 71], [60, false, 0], [64, false, 0]]);
+  assert.deepEqual(parseMidi([0xb0, 64, 127, 0xc0, 5, 0x91, 67, 9]), [[67, true, 9]]); assert.deepEqual(parseMidi([0xf0, 1, 2, 0xf7, 0x90, 60, 1]), [[60, true, 1]]); assert.deepEqual(parseMidi([0x90, 60]), []);
+  assert.equal(sane(990, 1000), 990); for (const x of [0, undefined, NaN, 1.7e12, 3]) assert.equal(sane(x, 5000), 5000);
 });

@@ -1,5 +1,5 @@
 // Hálózat először, tár csak internet nélkül: így mindig a friss változat indul.
-const C = 'sunboard-2';
+const C = 'sunboard-3';
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'style.css', 'vendor/osmd/opensheetmusicdisplay.min.js', ...['app', 'hog', 'import', 'io', 'levels', 'sheet', 'songs', 'transcribe'].map(f => `js/${f}.js`), ...['assemble', 'events', 'export-musicxml', 'hands', 'ids', 'music', 'musicxml', 'repeats', 'tempo', 'wait'].map(f => `vendor/openkeys/${f}.js`)])).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('sunboard-') && n !== C).map(n => caches.delete(n)))).then(() => self.clients.claim())));
-self.addEventListener('fetch', e => { if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return; e.respondWith(fetch(e.request).then(r => { if (r.ok) { const k = r.clone(); caches.open(C).then(c => c.put(e.request, k)); } return r; }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || Response.error()))); });
+self.addEventListener('fetch', e => { if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return; e.respondWith(fetch(e.request.url, { cache: 'no-cache' }).then(r => { if (r.ok) { const k = r.clone(); caches.open(C).then(c => c.put(e.request, k)); } return r; }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || Response.error()))); });
