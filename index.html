@@ -10,7 +10,7 @@ main{max-width:760px;margin:auto}h1{font-size:24px;margin:0 0 8px}button,a.b{dis
 <p id="st" role="status">Koppints a Kezdés gombra.</p>
 <p><button id="go">Kezdés</button><button id="bt" hidden>Zongora párosítása</button><a class="b" id="mw" hidden>Megnyitás a MIDIWebben</a><button id="snd" hidden>Szóljon a zongora</button></p>
 <div id="big" aria-live="off">–</div><div id="vel"><i></i></div><svg id="kb" viewBox="0 0 520 70" aria-hidden="true"></svg>
-<ul><li id="t1">Üss le egy billentyűt</li><li id="t2">Üss le három billentyűt egyszerre</li><li id="t3">Játssz egyet halkan, egyet hangosan</li><li id="t4">Nyomd le a pedált (ha van)</li></ul>
+<ul><li id="t1">Üss le egy billentyűt</li><li id="t2">Üss le három billentyűt egyszerre</li><li id="t3">Játssz egyet halkan, egyet hangosan</li><li id="t4">Nyomd le a pedált</li></ul>
 <script>
 const $=i=>document.getElementById(i),N=['C','Cisz','D','Disz','E','F','Fisz','G','Gisz','A','B','H'],down=new Set();let lo=128,hi=0,acc=null;
 const ok=i=>$(i).classList.add('ok'),say=t=>$('st').textContent=t;
