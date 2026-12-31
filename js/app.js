@@ -1,5 +1,6 @@
 import { defs, hog, hogSvg, WEAR, SLOTS, COLORS, item } from './hog.js';
 import { onKey, onStatus, held, key, piano, connect, canPair, pair, midiwebLink, now, toPerf, note, click, hush, fx, setViaPiano, wake } from './io.js';
+import { readScore } from './import.js';
 import { transcribe } from './transcribe.js';
 import { LEVELS, FIELDS, arrange, slice, stages } from './levels.js';
 import { SONGS } from './songs.js';
@@ -84,6 +85,12 @@ function recReady() {
   $('beats').innerHTML = '<i></i>'.repeat(RO.beats); const small = innerWidth < 640; drawKb($('rkb'), small ? 60 : 53, small ? 76 : 84, [], true);
 }
 for (const [id, k] of [['rbpm', 'bpm'], ['rbar', 'beats']]) $(id).onclick = e => { const b = e.target.closest('[data-v]'); if (b) { RO[k] = +b.dataset.v; recReady(); } };
+$('rload').onclick = () => $('rfile').click();
+$('rfile').onchange = async () => {
+  const f = $('rfile').files[0]; $('rfile').value = ''; if (!f) return; $('rmsg').textContent = 'Olvasom a kottát…';
+  try { if (f.size > 8e6) throw Object.assign(new Error(), { say: 'Ez a fájl túl nagy.' }); const s = await readScore(f.name, new Uint8Array(await f.arrayBuffer())); if (V === 'rec') edit({ id: 'u' + Date.now().toString(36), ...s }, true); }
+  catch (e) { if (V === 'rec') $('rmsg').textContent = e.say || 'Ezt a kottát nem sikerült beolvasni.'; }
+};
 $('rgo').onclick = () => R ? recStop() : recStart();
 function recStart() {
   wake(); const spb = 60 / RO.bpm, t0 = now() + .35 + RO.beats * spb, r = R = { zero: toPerf(t0), notes: [], open: new Map(), last: null };
@@ -115,14 +122,14 @@ function recStop() {
 
 /* ---------- Kotta javítása ---------- */
 let E = null; const esh = new Sheet($('esheet'));
-function edit(song, fresh = false) { show('edit'); E = { s: structuredClone(song), fresh, sel: null, undo: [], raw: true }; $('ename').value = song.title; $('edel').textContent = fresh ? 'Eldobom, újra játszom' : 'Törlöm a dalt'; paintE(); }
+function edit(song, fresh = false) { show('edit'); E = { s: structuredClone(song), fresh, sel: null, undo: [], raw: true }; $('ename').value = song.title; $('edel').textContent = fresh ? song.file ? 'Eldobom' : 'Eldobom, újra játszom' : 'Törlöm a dalt'; paintE(); }
 const rawSet = s => ({ left: s.notes.some(n => n.h === 'L') && s.notes.some(n => n.h !== 'L') ? 'full' : 'none', span: 88, fifths: 6, grid: .25, dots: 1 });
 const rawScore = s => { const f = rawSet(s); return arrange(s, f.left === 'none' ? { ...f, left: 'full', alone: 1 } : f); };
 async function paintE() {
   const e = E, sc = e.raw ? rawScore(e.s) : arrange(e.s, setOf(me()));
   if (e.raw && !e.s.notes.some(n => n.h === 'L')) sc.notes = sc.notes.filter(n => n.hand === 'R');
-  $('emode').innerHTML = `<button data-r="1" aria-pressed="${e.raw}">Ahogy eljátszottad</button><button data-r="" aria-pressed="${!e.raw}">${esc(me().name)} szintjén</button>`;
-  tools(); $('emsg').textContent = !e.raw ? 'Így fogja látni a kottát a játékban.' : e.sel ? `Kiválasztva: ${nameOf(e.sel.m, e.s.fifths)}` : 'Ha valami nem stimmel, koppints a hangra, és javítsd ki.';
+  $('emode').innerHTML = `<button data-r="1" aria-pressed="${e.raw}">${e.s.file ? 'Eredeti kotta' : 'Ahogy eljátszottad'}</button><button data-r="" aria-pressed="${!e.raw}">${esc(me().name)} szintjén</button>`;
+  tools(); $('emsg').textContent = !e.raw ? 'Így fogja látni a kottát a játékban.' : e.sel ? `Kiválasztva: ${nameOf(e.sel.m, e.s.fifths)}` : e.s.mixed ? 'Ebben a dalban ütemváltás van, ezért az ütemvonalak elcsúszhatnak.' : 'Ha valami nem stimmel, koppints a hangra, és javítsd ki.';
   await esh.show(sc, innerWidth < 640 ? .85 : 1.15); if (E !== e) return;
   if (e.sel) { const n = sc.notes.find(n => n.midi === e.sel.m && Math.abs(n.startBeat - e.sel.b) < .01); if (n) { esh.mark(n.id, 'sel'); esh.see(n.id); } }
 }
@@ -162,11 +169,12 @@ function start(song, test = null) {
   P = { song, sc, test, st: test ? [[0, sc.measures.length]] : stages(sc), i: 0, tries: 0, wrong: 0, listening: false };
   $('ptitle').textContent = test ? `Próbajáték, ${test.n + 1}. kotta` : song.title; stage();
 }
+const zoomOf = s => innerHeight < 480 ? s.notes.some(n => n.hand === 'L') ? .72 : .95 : innerWidth < 640 ? .9 : 1.6;
 async function stage() {
   const g = P, [a, b] = g.st[g.i]; g.part = slice(g.sc, a, b); g.F = null; g.bad = 0; g.hint = 0; g.miss = 0; $('pnext').hidden = true; $('plisten').hidden = !!g.test; $('phelp').textContent = g.test ? 'Ezt még nem tudom' : 'Segítség';
   $('pst2').innerHTML = g.st.map((_, i) => `<i class="${i < g.i ? 'ok' : i === g.i ? 'on' : ''}"></i>`).join('');
   $('pmsg').textContent = ''; path(); keys();
-  await psh.show(g.part, innerHeight < 480 ? .95 : innerWidth < 640 ? .9 : 1.6); if (P !== g || V !== 'play') return;
+  await psh.show(g.part, zoomOf(g.part)); if (P !== g || V !== 'play') return;
   const whole = g.i === g.st.length - 1 && g.st.length > 1;
   if (g.test) go('Játszd le a kottából! Ha nehéz, az sem baj.'); else if (whole) go('Most jön az egész dal, elejétől a végéig!'); else listen();
 }
@@ -215,7 +223,7 @@ function path() {
 }
 function face(f) { const e = $('pf'); if (e) e.innerHTML = hog(me(), f); }
 function move(i) { const [x, y] = P.xy(i), m = $('path').querySelector('.me'); if (m) m.style.transform = `translate(${x}px,${y}px)`; }
-addEventListener('resize', () => { if (V === 'play' && P?.part) { const i = P.F?.index || 0; path(); move(i); keys(); clearTimeout(rz); rz = setTimeout(async () => { if (V !== 'play') return; const g = P; await psh.show(g.part, innerHeight < 480 ? .95 : innerWidth < 640 ? .9 : 1.6); if (P === g && g.F) next(); }, 250); } else if (V === 'rec' && !R) recReady(); }); let rz = 0;
+addEventListener('resize', () => { if (V === 'play' && P?.part) { const i = P.F?.index || 0; path(); move(i); keys(); clearTimeout(rz); rz = setTimeout(async () => { if (V !== 'play') return; const g = P; await psh.show(g.part, zoomOf(g.part)); if (P === g && g.F) next(); }, 250); } else if (V === 'rec' && !R) recReady(); }); let rz = 0;
 
 function win() {
   const g = P, p = me(), ok = 1 - g.wrong / g.tries, st = ok >= .95 ? 3 : ok >= .8 ? 2 : 1, had = p.done[g.song.id] || 0, better = st > had; if (better) p.done[g.song.id] = st;
@@ -238,7 +246,7 @@ function lvlPaint() {
 }
 $('lvlb').onclick = () => { lvlPaint(); openD('dLvl'); };
 $('lbody').onclick = e => { const b = e.target.closest('button'); if (!b) return; const p = me(); if (b.dataset.l) { p.lvl = +b.dataset.l; p.over = {}; } else { const k = b.dataset.k, v = FIELDS.find(f => f[0] === k)[2].find(o => String(o[0]) === b.dataset.v)[0]; if (LEVELS[p.lvl][k] === v) delete p.over[k]; else p.over[k] = v; } save(); lvlPaint(); };
-const TEST = [['orom', 0, 2], ['csillag', 0, 2], ['janos', 4, 6], ['menuett', 0, 2]];
+const TEST = [['orom', 0, 2], ['csillag', 0, 2], ['janos', 4, 6], ['menuett', 0, 2], ['csillag', 0, 2], ['menuett', 0, 2]];
 const testAt = n => { const [id, a, b] = TEST[n], s = songOf(id); start(s, { n, sc: slice(arrange(s, LEVELS[n]), a, b) }); };
 $('ltest').onclick = () => { $('dLvl').close(); testAt(0); };
 function testEnd(ok) {

@@ -24,6 +24,6 @@ export class Sheet {
   }
   mark(id, cls) { for (const h of this.heads.get(id) || []) { h.el.classList.remove('hit', 'now', 'oops', 'sel'); if (cls) h.el.classList.add(cls); } }
   clear() { for (const id of this.heads.keys()) this.mark(id); }
-  see(id) { const h = this.heads.get(id)?.[0]; if (!h) return; const a = h.el.getBoundingClientRect(), b = this.host.getBoundingClientRect(); if (a.top < b.top + 30 || a.bottom > b.bottom - 40) this.host.scrollTo({ top: this.host.scrollTop + a.top - b.top - b.height * .35, behavior: 'smooth' }); }
+  see(id) { const h = this.heads.get(id)?.[0]; if (!h) return; const a = h.el.getBoundingClientRect(), b = this.host.getBoundingClientRect(); if (this.host.scrollHeight > this.host.clientHeight + 24 && (a.top < b.top + 30 || a.bottom > b.bottom - 40)) this.host.scrollTo({ top: this.host.scrollTop + a.top - b.top - b.height * .35, behavior: 'smooth' }); }
   at(x, y) { let best = null, d = 34; for (const [id, l] of this.heads) for (const h of l) { const r = h.el.getBoundingClientRect(), q = Math.hypot(r.x + r.width / 2 - x, r.y + r.height / 2 - y); if (q < d) { d = q; best = id; } } return best; }
 }

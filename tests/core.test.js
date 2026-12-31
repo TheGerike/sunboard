@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { transcribe } from '../js/transcribe.js';
 import { LEVELS, arrange, stages, slice } from '../js/levels.js';
+import { readScore, toSong } from '../js/import.js';
 import { SONGS } from '../js/songs.js';
 import { exportMusicXml } from '../vendor/openkeys/export-musicxml.js';
 import { WaitFollower } from '../vendor/openkeys/wait.js';
@@ -49,4 +50,24 @@ test('egy dalrészlet nem kerül feleslegesen más hangnembe', () => {
   assert.equal(s.fifths, 0);
   assert.deepEqual(arrange(s, LEVELS[0]).notes.map(n => n.midi), SONGS[0].notes.slice(0, 12).map(n => n.m));
   assert.deepEqual(arrange({ ...s, fifths: 1 }, LEVELS[0]).notes.map(n => n.midi), SONGS[0].notes.slice(0, 12).map(n => n.m));
+});
+test('a két legnehezebb szint tényleg sűrűbb, kézbe eső és nem ütközik a két kéz', () => {
+  const moments = (a, h) => new Set(a.notes.filter(n => n.hand === h).map(n => n.startBeat)).size;
+  for (const x of SONGS) { const base = arrange(x, LEVELS[2]);
+    for (const i of [4, 5]) { const a = arrange(x, LEVELS[i]), tag = x.id + i, L = a.notes.filter(n => n.hand === 'L'), R = a.notes.filter(n => n.hand === 'R');
+      assert.ok(moments(a, 'L') > moments(base, 'L'), tag); assert.ok(R.length > x.notes.filter(n => n.h === 'R').length, tag);
+      for (const b of new Set(a.notes.map(n => n.startBeat))) for (const H of [L, R]) { const m = H.filter(n => n.startBeat === b).map(n => n.midi); if (m.length) assert.ok(Math.max(...m) - Math.min(...m) <= 12, tag + ' fogás'); assert.equal(new Set(m).size, m.length, tag + ' kettőzés'); }
+      for (const r of R) for (const l of L) if (l.startBeat < r.startBeat + r.durationBeats - .01 && l.startBeat + l.durationBeats > r.startBeat + .01) assert.ok(l.midi < r.midi, tag + ' ütközés ' + r.startBeat);
+    } }
+});
+test('MIDI fájl betöltése: két sáv két kéz, ütem, tempó, hangnem', async () => {
+  const chunk = (id, d) => [...Buffer.from(id), 0, 0, d.length >> 8, d.length & 255, ...d], tr = (N, meta = []) => chunk('MTrk', [...meta, ...N.flatMap(([m, d]) => [0, 0x90, m, 70, d, m, 0]), 0, 0xff, 0x2f, 0]);
+  const f = new Uint8Array([...chunk('MThd', [0, 1, 0, 2, 0, 96]), ...tr([[74, 96], [67, 48], [69, 48], [78, 96]], [0, 0xff, 0x51, 3, 7, 0xa1, 0x20, 0, 0xff, 0x58, 4, 3, 2, 24, 8, 0, 0xff, 0x59, 2, 1, 0]), ...tr([[43, 96], [47, 96], [50, 96]])]);
+  const s = await readScore('Próba dal.mid', f); assert.deepEqual([s.title, s.bpm, s.beats, s.fifths], ['Próba dal', 120, 3, 1]);
+  assert.deepEqual(s.notes.filter(n => n.h === 'R').map(n => [n.m, n.b, n.d]), [[74, 0, 1], [67, 1, .5], [69, 1.5, .5], [78, 2, 1]]); assert.deepEqual(s.notes.filter(n => n.h === 'L').map(n => n.m), [43, 47, 50]);
+});
+test('felütés, 3/8 és ismeretlen fájl', async () => {
+  assert.deepEqual(toSong({ title: 'x', bpm: 90, beats: 4, pick: 3, notes: [{ m: 67, b: 0, d: 1, h: 'R' }, { m: 72, b: 1, d: 4, h: 'R' }] }).notes.map(n => n.b), [3, 4]);
+  const e = toSong({ title: 'x', bpm: 60, beats: 1.5, notes: [{ m: 67, b: 0, d: .5, h: 'R' }, { m: 72, b: 1.5, d: 1.5, h: 'R' }] }); assert.equal(e.beats, 3); assert.deepEqual(e.notes.map(n => [n.b, n.d]), [[0, 1], [3, 3]]);
+  await assert.rejects(readScore('a.pdf', new TextEncoder().encode('%PDF-1.4')), x => /PDF/.test(x.say)); await assert.rejects(readScore('a.txt', new TextEncoder().encode('szia')), x => /nem ismerem/.test(x.say));
 });

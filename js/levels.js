@@ -2,14 +2,17 @@
 import { buildMeasures } from '../vendor/openkeys/tempo.js';
 import { mod, fifthsOf } from './transcribe.js';
 
-/** left: a bal kéz szerepe; span: a dallam terjedelme félhangban; fifths: legfeljebb hány előjegyzés; grid: a legrövidebb hang negyedben */
+/** left: a bal kéz szerepe; span: a dallam terjedelme félhangban; fifths: legfeljebb hány előjegyzés; grid: a legrövidebb hang negyedben; thick: kettősfogások a dallam alatt */
 export const LEVELS = [
   { name: 'Magocska', left: 'none', span: 12, fifths: 0, grid: 1, dots: 0 },
   { name: 'Hajtás', left: 'long', span: 12, fifths: 1, grid: .5, dots: 0 },
   { name: 'Bokor', left: 'steps', span: 19, fifths: 2, grid: .5, dots: 1 },
-  { name: 'Nagy fa', left: 'full', span: 88, fifths: 6, grid: .25, dots: 1 }];
+  { name: 'Nagy fa', left: 'full', span: 88, fifths: 6, grid: .25, dots: 1 },
+  { name: 'Erdő', left: 'broken', span: 88, fifths: 6, grid: .25, dots: 1, thick: 1 },
+  { name: 'Hegycsúcs', left: 'stride', span: 88, fifths: 6, grid: .25, dots: 1, thick: 2 }];
 export const FIELDS = [
-  ['left', 'Bal kéz', [['none', 'Pihen'], ['long', 'Hosszú hang'], ['steps', 'Egyszerű kíséret'], ['full', 'Teljes']]],
+  ['left', 'Bal kéz', [['none', 'Pihen'], ['long', 'Hosszú hang'], ['steps', 'Egyszerű kíséret'], ['full', 'Teljes'], ['broken', 'Tört akkordok'], ['stride', 'Ugráló kíséret']]],
+  ['thick', 'Jobb kéz', [[0, 'Dallam'], [1, 'Néhány kettősfogás'], [2, 'Akkordok']]],
   ['span', 'Dallam terjedelme', [[12, 'Egy oktáv'], [19, 'Másfél oktáv'], [88, 'Eredeti']]],
   ['fifths', 'Előjegyzés', [[0, 'Nincs'], [1, 'Legfeljebb 1'], [2, 'Legfeljebb 2'], [6, 'Eredeti']]],
   ['grid', 'Legrövidebb hang', [[1, 'Negyed'], [.5, 'Nyolcad'], [.25, 'Tizenhatod']]],
@@ -20,7 +23,7 @@ const I = { major: [[0, 4, 7], [5, 9, 0], [7, 11, 2], [9, 0, 4]], minor: [[0, 3,
 
 /** A dal kottája egy adott beállításhoz, az OpenKeys Score alakjában. */
 export function arrange(song, set) {
-  const full = set.left === 'full', { beats, mode } = song;
+  const rich = set.left === 'broken' || set.left === 'stride', full = rich || set.left === 'full', { beats, mode } = song;
   const R = song.notes.filter(n => n.h !== 'L'), L = song.notes.filter(n => n.h === 'L');
   // dallam: minden időpontban a legfelső hang; az eredeti szinten az akkordok is maradnak
   let mel = (R.length ? R : L).map(n => ({ ...n })).sort((a, b) => a.b - b.b || b.m - a.m);
@@ -61,7 +64,8 @@ export function arrange(song, set) {
   // bal kéz
   let left = [];
   if (set.left !== 'none' && mel.length) {
-    if (full && low.length) left = low;
+    if (rich) left = accompany(mel, low, { beats, bars, tonic, mode, stride: set.left === 'stride' });
+    else if (full && low.length) left = low;
     else {
       const floor = Math.min(...mel.map(n => n.m)), fit = m => { while (m >= floor - 2 || m > 59) m -= 12; while (m < 41) m += 12; return m; };
       for (let b = 0; b < bars; b++) {
@@ -81,10 +85,48 @@ export function arrange(song, set) {
       left = left.filter((n, i) => left.findIndex(x => x.m === n.m && x.b === n.b) === i);
     }
   }
+  if (set.thick && mel.length) mel = thicken(mel, left, { beats, bars, tonic, mode, much: set.thick > 1 });
   const measures = buildMeasures([{ beat: 0, numerator: beats, denominator: 4 }], bars * beats);
   const notes = [...mel.map(n => ({ ...n, h: 'R' })), ...left.map(n => ({ ...n, h: 'L' }))].filter(n => n.m >= 21 && n.m <= 108).sort((a, b) => a.b - b.b || a.m - b.m)
     .map((n, i) => ({ id: 'n' + i, midi: n.m, startBeat: n.b, durationBeats: n.d, hand: n.h, measure: Math.min(bars - 1, Math.floor(n.b / beats + eps)) }));
   return { id: 'x', title: song.title || '', source: 'json', tempoMap: [{ beat: 0, bpm: Math.min(song.bpm * mul, 138) }], timeSignatures: [{ beat: 0, numerator: beats, denominator: 4 }], keySignatures: [{ beat: 0, fifths: key, mode }], measures, notes };
+}
+
+/** Akkord egy szakaszhoz: ami a legjobban illik az ott szóló hangokhoz. */
+function chordAt(mel, low, from, to, tonic, mode, bias) {
+  const on = [...mel, ...low].filter(n => n.b < to - eps && n.b + n.d > from + eps); if (!on.length) return null;
+  const w = n => (Math.min(n.b + n.d, to) - Math.max(n.b, from)) * (Math.abs(n.b - from) < eps ? 1.6 : 1);
+  return I[mode].map((c, i) => ({ c: c.map(q => mod(q + tonic, 12)), s: on.reduce((s, n) => s + (c.includes(mod(n.m - tonic, 12)) ? 1 : -.6) * w(n), 0) - i * .15 + (bias && !i ? 1.5 : 0) })).sort((x, y) => y.s - x.s)[0].c;
+}
+const segments = (beats, bars) => { const s = beats === 4 ? 2 : beats; return Array.from({ length: bars * beats / s }, (_, i) => [i * s, (i + 1) * s]); };
+
+/** Mozgalmas bal kéz: tört akkordok vagy mély alaphang és felső akkord. A dal saját kísérete marad, ha legalább ilyen sűrű. */
+function accompany(mel, low, { beats, bars, tonic, mode, stride }) {
+  const out = []; let ch = null; const S = segments(beats, bars);
+  if (!low.length && Math.min(...mel.map(n => n.m)) < 57) mel.forEach(n => n.m += 12);
+  for (const [from, to] of S) {
+    const sung = mel.filter(n => n.b < to - eps && n.b + n.d > from + eps); if (!sung.length && !low.some(n => n.b >= from - eps && n.b < to - eps)) continue;
+    const last = to >= bars * beats - eps; ch = chordAt(mel, low, from, to, tonic, mode, !from || last) || ch; if (!ch) continue;
+    const top = Math.max(48, Math.min(60, ...sung.map(n => n.m - 1))), T = ch.map(q => { let m = 60 + q; while (m >= top) m -= 12; return m; }).sort((a, b) => a - b), root = 36 + ch[0] + (ch[0] < 3 ? 12 : 0) >= T[0] ? 36 + ch[0] : 36 + ch[0] + (ch[0] < 3 ? 12 : 0);
+    if (last) { out.push(...T.map(m => ({ m, b: from, d: to - from }))); continue; }
+    if (stride) { const st = beats === 2 ? .5 : 1, up = T.filter(m => m > root); for (let b = from, i = 0; b < to - eps; b += st, i++) { if (beats === 3 ? !i : !(i % 2)) out.push({ m: root, b, d: st }); else out.push(...up.map(m => ({ m, b, d: st }))); } }
+    else { const pat = beats === 3 ? [0, 1, 2, 1, 2, 1] : [0, 2, 1, 2]; for (let i = 0; i < (to - from) * 2; i++) out.push({ m: T[pat[i % pat.length]], b: from + i / 2, d: .5 }); }
+  }
+  const moments = N => new Set(N.map(n => n.b)).size;
+  return low.length && moments(low) >= moments(out) ? low : out;
+}
+
+/** Kettősfogások: a hosszabb dallamhangok alá akkordhang kerül, kézbe eső távolságban. A meglévő akkordok maradnak. */
+function thicken(mel, left, { beats, bars, tonic, mode, much }) {
+  const out = [...mel], S = segments(beats, bars);
+  for (const n of mel) {
+    if (n.d < 1 - eps || !onGrid(n.b, 1) || mel.some(x => x !== n && Math.abs(x.b - n.b) < eps)) continue;
+    const s = S.find(([a, b]) => n.b >= a - eps && n.b < b - eps), head = Math.abs(n.b - s[0]) < eps; if (!much && !head) continue;
+    const ch = chordAt(mel, left, s[0], s[1], tonic, mode), under = Math.max(0, ...left.filter(x => x.b < n.b + n.d - eps && x.b + x.d > n.b + eps).map(x => x.m)), fit = [];
+    for (let m = n.m - 3; m >= n.m - 9 && m > under; m--) if (ch.includes(mod(m, 12))) fit.push(m);
+    for (const m of fit.slice(0, much && head ? 2 : 1)) out.push({ ...n, m });
+  }
+  return out.sort((a, b) => a.b - b.b || b.m - a.m);
 }
 
 /** Egy részlet önálló kottaként, [from, to) ütemek. */
